@@ -69,6 +69,20 @@ pnpm ios:open
 pnpm ios:sync
 ```
 
+## 在 Mac 上自动续签 iOS 开发版
+
+本机定时任务调用 `/usr/bin/python3 scripts/ios_renew.py check`。首次配置时，在已安装并成功启动后，使用同一次构建的绝对路径和两份 `devicectl --json-output` 成功回执校准。硬件 UDID 来自 `devicectl device info details` 的 hardwareProperties。设备标识和回执不要提交到 Git。
+
+```bash
+/usr/bin/python3 scripts/ios_renew.py init --app "/path/to/App.app" --receipt "/path/to/install.json" --launch "/path/to/launch.json" --udid "<硬件 UDID>"
+/usr/bin/python3 scripts/ios_renew.py status
+/usr/bin/python3 scripts/ios_renew.py probe
+```
+
+到期时间来自已安装包的描述文件，手机安装路径必须和回执相符。另行手动安装后，使用新回执再次运行 init。status 显示本机记录，probe 同时核对手机，test-build 试编译并验证签名，不安装。check 在到期前 48 小时内从原仓库 main 独立构建，使用主目录已安装的依赖和本地后端配置。仅临时移开匹配此 App、团队和设备的临期免费签名缓存，退出时恢复，中断时下次执行恢复。只有签名延长、手机已解锁且仍是最新版本才覆盖安装。若启动需要开发者信任，联网完成验证后下次只检查启动。
+
+状态存放在 `~/Library/Application Support/WaterTracker/renew/`，构建日志在 `~/Library/Caches/WaterTracker/renew/build.log`。脚本每次只执行一轮，需由调度端安排每日检查以及失败后重试。保持 Mac 和调度端运行，Xcode 已登录，配对的 iPhone 与 Mac 处于可互通的同一 Wi-Fi，或使用 USB。可在项目根目录运行 `/usr/bin/python3 -B -m unittest discover -s tests -p test_ios_renew.py` 测试续签流程。
+
 ## Web 构建与部署
 
 ```bash
