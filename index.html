@@ -8,12 +8,8 @@
     <title>每日健康追踪</title>
     <link rel="modulepreload" href="app.js" />
     <style>
-      html.booting body { visibility: hidden; }
+      html.booting #dashboardPanel { visibility: hidden; }
       body[data-first-screen] #dashboardPanel { animation: none; }
-      @media (prefers-reduced-motion: no-preference) {
-        html:not(.booting):not(.native-ios) body[data-first-screen] { animation: reveal-home 160ms ease-out; }
-        @keyframes reveal-home { from { opacity: 0; } to { opacity: 1; } }
-      }
     </style>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="revamp.css?v=4" />
@@ -27,6 +23,7 @@
     <link rel="stylesheet" href="workout.css?v=1" />
     <link rel="stylesheet" href="toilet.css?v=1" />
     <script>
+      if (window.Capacitor?.getPlatform?.() === "ios") document.documentElement.classList.add("native-app", "native-ios");
       document.documentElement.classList.add("booting");
       setTimeout(() => document.documentElement.classList.remove("booting"), 3000);
       try { document.documentElement.dataset.theme = localStorage.getItem("health_tracker_appearance") || "coral"; } catch (_) {}

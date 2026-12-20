@@ -168,3 +168,21 @@ test("cached dashboard renders synchronously, cloud updates share a frame and hi
   context.renderVisibleDay({ workout: {} });
   assert.deepEqual(calls, ["dashboard", "dashboard", "medicine"]);
 });
+
+test("launch goes straight to the dashboard without a splash view or a frame delay", async () => {
+  const read = path => readFile(new URL(path, import.meta.url), "utf8");
+  const launch = await read("../ios/App/App/Base.lproj/LaunchScreen.storyboard");
+  const scene = await read("../ios/App/App/SceneDelegate.swift");
+  const html = await read("../index.html");
+  const appearance = await read("../js/appearance.js");
+  assert.doesNotMatch(launch, /<image|Splash/);
+  assert.doesNotMatch(scene, /launchCover|firstPaint|Splash/i);
+  assert.doesNotMatch(html, /reveal-home|html\.booting body/);
+  const visible = [];
+  const context = vm.createContext({
+    document: { documentElement: { classList: { remove: name => visible.push(name) } } },
+  });
+  vm.runInContext(appearance.slice(appearance.indexOf("function revealFirstScreen()"), appearance.indexOf("export async function initializeAppearance")), context);
+  context.revealFirstScreen();
+  assert.deepEqual(visible, ["booting"]);
+});

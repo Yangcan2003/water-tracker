@@ -28,10 +28,6 @@ function updateSelection() {
 
 export function revealFirstScreen() {
   document.documentElement.classList.remove("booting");
-  if (Capacitor.getPlatform() !== "ios") return;
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    void Appearance.firstPaint().catch(() => {});
-  }));
 }
 
 export async function initializeAppearance(storage, settings) {

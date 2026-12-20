@@ -9,10 +9,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         window = UIWindow(windowScene: windowScene)
         window?.overrideUserInterfaceStyle = .light
-        let controller = HealthBridgeViewController()
-        window?.rootViewController = controller
+        window?.rootViewController = HealthBridgeViewController()
         window?.makeKeyAndVisible()
-        controller.showLaunchCover()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
@@ -27,39 +25,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 class HealthBridgeViewController: CAPBridgeViewController {
-    private var launchCover: UIImageView?
-
-    // Match LaunchScreen.storyboard until the cached dashboard has painted.
-    func showLaunchCover() {
-        guard let image = UIImage(named: "Splash") else { return }
-        let cover = UIImageView(image: image)
-        cover.frame = view.bounds
-        cover.contentMode = .scaleAspectFill
-        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        cover.isUserInteractionEnabled = true
-        view.addSubview(cover)
-        launchCover = cover
-        // A failed web load or missing bridge callback must never trap the user.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            self?.dismissLaunchCover()
-        }
-    }
-
-    func dismissLaunchCover() {
-        guard let cover = launchCover else { return }
-        launchCover = nil
-        cover.isUserInteractionEnabled = false
-        if UIAccessibility.isReduceMotionEnabled || UIAccessibility.isReduceTransparencyEnabled {
-            cover.removeFromSuperview()
-            return
-        }
-        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            cover.alpha = 0
-        } completion: { _ in
-            cover.removeFromSuperview()
-        }
-    }
-
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(AppearancePlugin())
         bridge?.registerPluginInstance(ChatGPTPlanPlugin())
@@ -76,7 +41,6 @@ public class AppearancePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "AppearancePlugin"
     public let jsName = "Appearance"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "firstPaint", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setTheme", returnType: CAPPluginReturnPromise)
     ]
@@ -107,13 +71,6 @@ public class AppearancePlugin: CAPPlugin, CAPBridgedPlugin {
         controller?.webView?.backgroundColor = color
         controller?.webView?.scrollView.backgroundColor = color
         controller?.setNeedsStatusBarAppearanceUpdate()
-    }
-
-    @objc func firstPaint(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            (self.bridge?.viewController as? HealthBridgeViewController)?.dismissLaunchCover()
-            call.resolve()
-        }
     }
 
     @objc func getState(_ call: CAPPluginCall) {
