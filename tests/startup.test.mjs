@@ -10,7 +10,7 @@ const pending = () => new Promise(() => {});
 test("sign-in returns a usable cached page without awaiting uploads, day reads or profile reads", async () => {
   const calls = [];
   const context = vm.createContext({
-    requestVersion: 0,
+    requestVersion: 0, normalizePlans, DEFAULT_MEDICINES: [], DEFAULT_SUPPLEMENTS: [],
     appliedUserId: undefined,
     db: {},
     historyPage: { reset() {}, prefetch() { throw new Error("startup must not fetch a whole month"); } },
@@ -20,28 +20,30 @@ test("sign-in returns a usable cached page without awaiting uploads, day reads o
       setUser() { this.sync.generation++; },
       hasLocalData: () => true,
       mergeLocalToCloud: () => { calls.push("upload"); return pending(); },
-      getCachedProfile: () => ({ avatarType: "default" }),
-      getCups: async () => [], getReminder: async () => ({}), getSettings: async () => ({}),
+      getCachedAccount: () => ({ profile: { dailyGoal: 2500, medicines: [{name:"cached"}] }, cups: [], reminder: {}, settings: {} }),
     },
-    E: { profileEmail: {}, languageSelect: {}, timelinePanel: { hidden: true } },
+    E: { waterPanel: { hidden: true }, profileEmail: {}, languageSelect: {}, timelinePanel: { hidden: true } },
     LAST_USER_KEY: "user", localStorage: { setItem() {} },
     setLang() {}, renderAvatar() {}, updatePageLanguage() {},
     loadProfile: () => { calls.push("profile"); return pending(); },
     loadDay: () => { calls.push("day"); return pending(); },
     switchMain: value => calls.push(value), startReminderCheck: () => calls.push("ready"),
   });
-  vm.runInContext(source.slice(source.indexOf("async function applyUser(user)"), source.indexOf("async function handleAuthSubmit")), context);
+  vm.runInContext(source.slice(source.indexOf("function applyProfile(profile)"), source.indexOf("async function handleAuthSubmit")), context);
   let ready = false;
   context.applyUser({ uid: "test" }).then(() => { ready = true; });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ready, true);
   assert.deepEqual(calls, ["upload", "profile", "day", "ready"]);
+  assert.equal(context.dailyGoal, 2500);
+  assert.equal(context.userMedicines[0].name, "cached");
 });
 
 test("cached boot and Firebase initialization do not await native plugin responses", async () => {
   const calls = [];
   const context = vm.createContext({
-    initializeNativePlatform: pending, initializeAppearance: pending,
+    initializeNativePlatform: pending, initializeAppearance: pending, appSettings: {},
+    revealFirstScreen: () => calls.push("visible"),
     bootFromCache: async () => calls.push("cache"),
     getFirebaseConfig: async () => ({}), initializeApp: () => ({}), getAuth: () => ({}),
     initializeFirestore: () => ({}), persistentLocalCache() {}, persistentSingleTabManager() {},
@@ -53,7 +55,7 @@ test("cached boot and Firebase initialization do not await native plugin respons
   context.initialize().then(() => { ready = true; });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ready, true);
-  assert.deepEqual(calls, ["cache", "auth"]);
+  assert.deepEqual(calls, ["cache", "visible", "auth"]);
 });
 
 function accountContext(section = "detail", userId) {
@@ -69,29 +71,25 @@ function accountContext(section = "detail", userId) {
       sync: { generation: 1 },
       setUser() { calls.push("set-user"); this.sync.generation++; },
       hasLocalData: () => false,
-      getCachedProfile: () => ({}), getProfile: async () => ({}),
-      getCups: async () => [], getReminder: async () => ({}), getSettings: async () => ({}),
+      getCachedAccount: () => ({ profile: {}, cups: [], reminder: {}, settings: {} }),
     },
-    E: { profileEmail: {}, languageSelect: {}, timelinePanel: { hidden: section !== "history" }, mealDialog: { open: true } },
+    E: { waterPanel: { hidden: true }, profileEmail: {}, languageSelect: {}, timelinePanel: { hidden: section !== "history" }, mealDialog: { open: true } },
     LAST_USER_KEY: "user", localStorage: { setItem() {}, removeItem() {} },
     setLang() {}, renderAvatar() {}, renderCups() {}, renderSyncStatus() {}, updatePageLanguage() {}, hideToast() {},
     loadProfile: () => calls.push("profile"), loadDay: () => calls.push("day"),
     loadHistoryPage: () => calls.push("refresh-history"), startReminderCheck() {},
     switchMain(value) { calls.push("navigate"); context.section = value; context.selectedDate = "today"; context.scrollY = 0; },
   });
-  vm.runInContext(source.slice(source.indexOf("async function applyUser(user)"), source.indexOf("async function handleAuthSubmit")), context);
+  vm.runInContext(source.slice(source.indexOf("function applyProfile(profile)"), source.indexOf("async function handleAuthSubmit")), context);
   return { context, calls };
 }
 
 test("delayed authentication preserves the current tab, detail date, scroll and open editor", async () => {
   for (const section of ["detail", "history", "assistant", "account"]) {
     const { context, calls } = accountContext(section);
-    let release;
-    context.storage.getCups = () => new Promise(resolve => { release = resolve; });
-    const restoring = context.applyUser({ uid: "test" });
-    // The user keeps navigating while identity restoration is still pending.
+    // The user keeps navigating while the identity callback is still pending.
+    const restoring = Promise.resolve().then(() => context.applyUser({ uid: "test" }));
     context.scrollY = 780;
-    release([]);
     await restoring;
     assert.equal(context.section, section);
     assert.equal(context.selectedDate, "2026-09-21");
@@ -129,18 +127,44 @@ test("local-mode restoration and sign-out refresh data without returning to the 
   }
 });
 
-test("slow cached boot cannot override navigation that happened while local data loaded", async () => {
-  const { context, calls } = accountContext("overview");
-  let release;
-  context.navigationRevision = 0;
-  context.localStorage.getItem = () => null;
-  context.storage.getProfile = () => new Promise(resolve => { release = resolve; });
-  vm.runInContext(source.slice(source.indexOf("async function bootFromCache()"), source.indexOf("async function applyUser(user)")), context);
-  const booting = context.bootFromCache();
-  context.navigationRevision++;
-  context.section = "detail";
-  release({});
-  await booting;
+test("cached boot reads the correct account once and never navigates or resets scroll", async () => {
+  const { context, calls } = accountContext("detail");
+  context.localStorage.getItem = () => JSON.stringify({ uid: "cached" });
+  context.storage.setUser = user => calls.push(user.uid);
+  context.storage.getCachedAccount = () => {
+    calls.push("snapshot");
+    return { profile: { medicines: [], supplements: [] }, cups: [], reminder: {}, settings: { theme: "midnight" } };
+  };
+  vm.runInContext(source.slice(source.indexOf("async function bootFromCache()"), source.indexOf("function applyProfile(")), context);
+  await context.bootFromCache();
+  assert.deepEqual(calls, ["cached", "snapshot", "day"]);
+  assert.equal(context.appSettings.theme, "midnight");
   assert.equal(context.section, "detail");
-  assert.equal(calls.includes("navigate"), false);
+  assert.equal(context.scrollY, 350);
+});
+
+test("cached dashboard renders synchronously, cloud updates share a frame and hidden views stay idle", () => {
+  const calls = [], frames = [];
+  const E = Object.fromEntries(["dashboard", "water", "toilet", "meal", "workout", "medicine", "supplement"]
+    .map(name => [name + "Panel", { hidden: name !== "dashboard" }]));
+  const context = vm.createContext({
+    E, requestAnimationFrame: fn => frames.push(fn),
+    renderDashboard: () => calls.push("dashboard"), renderMeals: () => calls.push("meal"),
+    renderItemList: type => calls.push(type),
+  });
+  vm.runInContext(source.slice(source.indexOf("let dashboardFrame"), source.indexOf("function loadDay()")), context);
+  context.renderVisibleDay({ water: [], meal: [] }, true);
+  assert.deepEqual(calls, ["dashboard"]);
+  context.renderVisibleDay({ meal: [] });
+  context.renderVisibleDay({ water: [] });
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.deepEqual(calls, ["dashboard", "dashboard"]);
+  context.renderVisibleDay({ workout: {} });
+  E.dashboardPanel.hidden = true;
+  E.medicinePanel.hidden = false;
+  frames.shift()();
+  context.renderVisibleDay({ meal: [] });
+  context.renderVisibleDay({ workout: {} });
+  assert.deepEqual(calls, ["dashboard", "dashboard", "medicine"]);
 });

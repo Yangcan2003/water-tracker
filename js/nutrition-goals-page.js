@@ -25,6 +25,7 @@ export function createNutritionGoalsPage({ storage, showToast }) {
       owner = storage.sync.generation;
       totals = {}; loading = false; dialog.close();
     }
+    if (el("accountPanel").hidden && el("mealPanel").hidden && !dialog.open) return;
     if (nextTotals) { totals = nextTotals; loading = nextLoading; }
     const goal = currentGoal(), targets = nutritionTargets(goal), daily = dailyNutritionGoals(goal);
     el("mealMacroGoals").hidden = !goal;

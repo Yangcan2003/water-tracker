@@ -4,11 +4,12 @@ export function loadDaySnapshot(storage, dateKey, onUpdate, isCurrent = () => tr
   const generation = storage.sync.generation;
   const current = () => generation === storage.sync.generation && isCurrent();
   const publish = partial => { if (current()) onUpdate(partial); };
-  publish(storage.getCachedDay(dateKey));
+  const cached = storage.getCachedDay(dateKey);
+  publish(cached);
 
   let cloudMealsLoaded = false;
   const revision = storage.dayRevisions.get(dateKey);
-  const photos = storage.getCachedMealLogs(dateKey).then(meal => {
+  const photos = cached.meal.some(row => row.photoIds?.length) && storage.getCachedMealLogs(dateKey, cached.meal).then(meal => {
     if (!cloudMealsLoaded && revision === storage.dayRevisions.get(dateKey)) publish({ meal });
   });
   const readers = !storage.isCloud || !navigator.onLine ? [] : [

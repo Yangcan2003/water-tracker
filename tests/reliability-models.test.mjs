@@ -59,7 +59,7 @@ test("day counters and statistics sum every matching medicine and supplement dos
     E: { waterChart: { getContext: () => ({}) }, complianceChart: { getContext: () => ({}) } },
     t: key => key === "weekdays" ? ["日", "一", "二", "三", "四", "五", "六"] : key, getLang: () => "zh",
     currentTheme: () => ({ accent: "#fff", secondary: "#aaa", soft: "#eee" }), document: { body: {} }, getComputedStyle: () => ({ getPropertyValue: () => "" }),
-    Chart: class { constructor(_, config) { configs.push(config); } destroy() {} },
+    loadChart: async () => ({ default: class { constructor(_, config) { configs.push(config); } destroy() {} } }),
   });
   vm.runInContext(source.slice(source.indexOf("function getCfg(type)"), source.indexOf("async function adjustIntake")), context);
   vm.runInContext(source.slice(source.indexOf("async function renderStatsChart("), source.indexOf("// ========== 设置")), context);

@@ -103,9 +103,10 @@ class StorageManager {
   get localKey() { return accountCacheKey(this.currentUser?.uid); }
 
   get syncStatus() {
-    const hasPendingWrites = this.isCloud && (this.hasLocalData()
-      || Object.keys(this._loadLocal().bodyMeasurementPending?.[this.currentUser.uid] || {}).length > 0
-      || Object.keys(this._loadLocal().fridgePending?.[this.currentUser.uid] || {}).length > 0);
+    const data = this.isCloud && this._loadLocal();
+    const hasPendingWrites = this.isCloud && (this.hasLocalData(data)
+      || Object.keys(data.bodyMeasurementPending?.[this.currentUser.uid] || {}).length > 0
+      || Object.keys(data.fridgePending?.[this.currentUser.uid] || {}).length > 0);
     const state = !this.isCloud ? "local"
       : !navigator.onLine ? "offline"
       : this.sync.failures.size ? "error"
@@ -258,8 +259,8 @@ class StorageManager {
     if (change) void this._syncRecordChange(change).catch(() => {});
   }
 
-  _pendingRecordChanges() {
-    return Object.values(this._loadLocal().recordWrites?.[this.currentUser?.uid] || {});
+  _pendingRecordChanges(data = this._loadLocal()) {
+    return Object.values(data.recordWrites?.[this.currentUser?.uid] || {});
   }
 
   _overlayRecordChanges(type, dateKey, records) {
@@ -271,7 +272,7 @@ class StorageManager {
         if (!rows.has(record.id)) rows.set(record.id, { ...record, recordedAt: new Date(record.recordedAt) });
       }
     }
-    for (const change of this._pendingRecordChanges()) {
+    for (const change of this._pendingRecordChanges(data)) {
       if (change.type !== type || change.dateKey !== dateKey) continue;
       if (change.deleted) rows.delete(change.id);
       else rows.set(change.id, { ...change.record, recordedAt: new Date(change.record.recordedAt) });
@@ -375,7 +376,20 @@ class StorageManager {
 
   // 同步返回本地缓存的 profile，用于在云端数据返回前先渲染界面，避免闪烁。
   getCachedProfile() {
-    return { ...this._loadLocal().profile, fridgeInventory: this.getCachedFridgeInventory() };
+    const data = this._loadLocal();
+    return { ...data.profile, fridgeInventory: normalizeFridgeInventory(data.fridgeInventories?.[this.currentUser?.uid || "__local__"]) };
+  }
+
+  // Read all startup preferences from one account snapshot. Do not retain a
+  // mutable copy across writes or account changes.
+  getCachedAccount() {
+    const data = this._loadLocal();
+    return {
+      profile: data.profile,
+      cups: Array.isArray(data.cups) && data.cups.length ? data.cups : [...DEFAULT_CUPS],
+      settings: { ...DEFAULT_SETTINGS, ...data.settings },
+      reminder: { ...DEFAULT_REMINDER, ...data.reminder },
+    };
   }
 
   getCachedFridgeInventory() {
@@ -461,8 +475,8 @@ class StorageManager {
     return result;
   }
 
-  async getCachedMealLogs(dateKey) {
-    return Promise.all(this.getCachedDay(dateKey).meal.map(async record => ({
+  async getCachedMealLogs(dateKey, meals = this.getCachedDay(dateKey).meal) {
+    return Promise.all(meals.map(async record => ({
       ...record, photos: await this.readMealPhotos(record).catch(() => []),
     })));
   }
@@ -1371,9 +1385,8 @@ class StorageManager {
   }
 
   // ========== 数据合并 ==========
-  hasLocalData() {
-    const data = this._loadLocal();
-    if (this._pendingRecordChanges().length) return true;
+  hasLocalData(data = this._loadLocal()) {
+    if (this._pendingRecordChanges(data).length) return true;
     // 有脏标记后只需合并标记过的数据；升级前的旧数据没有标记，按原逻辑全量检查一次
     if (data.pendingUpload) return Object.keys(data.pendingUpload).length > 0;
     const dates = Object.keys(data.records);

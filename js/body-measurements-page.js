@@ -19,6 +19,7 @@ export function createBodyMeasurementsPage({ storage, showToast }) {
       entryDialog.close();
       historyDialog.close();
     }
+    if (element("accountPanel").hidden && !historyDialog.open && !entryDialog.open) return;
     const map = storage.getCachedBodyMeasurements();
     const latest = latestMeasurements(map), history = measurementHistory(map);
     summary.innerHTML = BODY_METRICS.map(metric => {

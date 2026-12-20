@@ -13,6 +13,7 @@ export function createFridgePage({ storage, showToast, onAskAssistant }) {
       owner = storage.sync.generation; returnToFridge = false; dialog.close(); editor.close();
       search.value = ""; location = "all"; editing = null;
     }
+    if (el("accountPanel").hidden && el("mealPanel").hidden && !dialog.open && !editor.open) return;
     const items = allItems(), soon = items.filter(item => fridgeExpiry(item).kind === "soon"), expired = items.filter(item => fridgeExpiry(item).kind === "expired");
     const summary = items.length ? `${items.length} 种食材${expired.length ? ` · ${expired.length} 项已过标注日期` : soon.length ? ` · ${soon.length} 项优先吃` : " · 随时用现有食材配餐"}` : "记下家里的食材，让 AI 帮你安排下一餐";
     el("accountFridgeSummary").textContent = el("mealFridgeSummary").textContent = summary;

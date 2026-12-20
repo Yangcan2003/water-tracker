@@ -1,20 +1,20 @@
 // Service Worker for 每日健康追踪 — offline support
-const CACHE_NAME = "health-tracker-v85";
+const CACHE_NAME = "health-tracker-v86";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./fridge.css?v=1",
   "./toilet.css?v=1",
-  "./meals.css?v=8",
-  "./revamp.css",
+  "./meals.css?v=12",
+  "./revamp.css?v=4",
   "./workout.css?v=1",
-  "./meta.css",
-  "./history.css?v=1",
+  "./meta.css?v=22",
+  "./history.css?v=2",
   "./app.js",
   "./assistant.css?v=12",
   "./intake.css?v=4",
-  "./themes.css?v=1",
+  "./themes.css?v=3",
   "./icons/themes/coral/icon-192.svg",
   "./icons/themes/coral/icon-192.png",
   "./icons/themes/coral/icon-512.png",
@@ -50,6 +50,7 @@ const APP_SHELL = [
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png?v=4",
+  "./chart.js",
 ];
 
 // Install: precache app shell

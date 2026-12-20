@@ -13,6 +13,7 @@ export function createFoodCatalogPage({ storage, showToast }) {
     if (owner !== storage.sync.generation) {
       owner = storage.sync.generation; returnToLibrary = false; library.close(); editor.close();
     }
+    if (el("accountPanel").hidden && el("mealPanel").hidden && !library.open && !editor.open) return;
     const all = foods(), query = search.value.trim().toLocaleLowerCase();
     el("accountFoodsSummary").textContent = all.length ? `已保存 ${all.length} 种 · AI 识别时优先参考匹配食物` : "保存常吃食物的份量与营养，供 AI 识别参考";
     el("foodCatalogCount").textContent = `${all.length} / ${MAX_FAVORITE_FOODS} 种`;

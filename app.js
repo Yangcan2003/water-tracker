@@ -7,7 +7,6 @@ import {
   getFirestore, initializeFirestore, persistentLocalCache, persistentSingleTabManager,
   serverTimestamp, setDoc, doc,
 } from "firebase/firestore";
-import Chart from "chart.js/auto";
 import { getFirebaseConfig, AVATAR_COLORS, DEFAULT_MEDICINES, DEFAULT_SUPPLEMENTS, DEFAULT_CUPS, DEFAULT_REMINDER, DEFAULT_SETTINGS } from "./js/config.js";
 import { toDateKey, fromDateKey, isWeekday, esc, toFriendlyError, toTimeValue, toTimeDisplay, getProgressMessage, genAvatarSVG, TOILET_SVG, t, setLang, getLang, playWaterSound, vibrate, playCompleteSound } from "./js/utils.js";
 import { storage } from "./js/storage.js";
@@ -39,12 +38,11 @@ import { createBackupPage } from "./js/backup-page.js";
 import { createHistoryRecordEditor } from "./js/history-record-editor.js";
 import { dashboardNutritionText } from "./js/dashboard-nutrition.js";
 import { initializeNativePlatform, isNativeApp, nativeHaptic, shareDataBackup, syncNativeReminders } from "./js/native.js";
-import { initializeAppearance, currentTheme } from "./js/appearance.js";
+import { initializeAppearance, currentTheme, revealFirstScreen } from "./js/appearance.js";
 
 // ========== 全局状态 ==========
 let auth = null, db = null, currentUser = null;
 let appliedUserId;
-let navigationRevision = 0;
 // 启动时从缓存读到的上次登录身份，仅用于首屏渲染；真实登录态返回后即失效
 let bootUser = null;
 const LAST_USER_KEY = "watertracker:lastUser";
@@ -681,7 +679,7 @@ function setPrimaryTab(activeId) {
 
 function switchMain(section) {
   edgeSwipeBack.cancel();
-  navigationRevision++;
+  delete document.body.dataset.firstScreen;
   hideAllContent();
   E.detailBackBar.hidden = true;
   document.body.dataset.section = section;
@@ -720,7 +718,7 @@ function openDetail(type, options = {}) {
   const panel = E[`${resolvedType}Panel`];
   if (!panel) return;
   edgeSwipeBack.cancel();
-  navigationRevision++;
+  delete document.body.dataset.firstScreen;
   const date = options.date || toDateKey(new Date());
   if (selectedDate !== date) { selectedDate = date; void loadDay(); }
   hideAllContent();
@@ -731,9 +729,9 @@ function openDetail(type, options = {}) {
   document.body.dataset.section = "detail";
   document.querySelector(".topbar h1").textContent = DETAIL_TITLES[resolvedType];
   setPrimaryTab("overview");
-  if (resolvedType === "water") render();
+  if (resolvedType === "water") { renderCups(); render(); }
   else if (resolvedType === "toilet") renderToiletHistory();
-  else if (resolvedType === "meal") renderMeals();
+  else if (resolvedType === "meal") { foodCatalogPage.render(); fridgePage.render(); renderMeals(); }
   else if (resolvedType === "workout") renderWorkout();
   else renderItemList(resolvedType);
   if (E.appShell) E.appShell.scrollTo({ top: 0, behavior: "auto" });
@@ -746,9 +744,13 @@ function switchTab(tab) { openDetail(tab); }
 async function initialize() {
   try {
     void initializeNativePlatform().catch(() => {});
-    void initializeAppearance(storage).catch(() => {});
     // 先用本地缓存渲染首屏（含上次同步的云端数据），登录态返回后 applyUser 会刷新
-    await bootFromCache();
+    try {
+      await bootFromCache();
+      void initializeAppearance(storage, appSettings).catch(() => {});
+    } finally {
+      revealFirstScreen();
+    }
     const fbConfig = await getFirebaseConfig();
     const app = initializeApp(fbConfig);
     auth = getAuth(app);
@@ -771,26 +773,35 @@ async function initialize() {
 // 启动时立即用 localStorage 缓存渲染界面，避免等待登录态期间显示空白/默认数据。
 // 未走云端路径（storage 尚无用户），所有读取都命中本地缓存。
 async function bootFromCache() {
-  const navigationAtStart = navigationRevision;
   try { bootUser = JSON.parse(localStorage.getItem(LAST_USER_KEY) || "null"); } catch { bootUser = null; }
   storage.setUser(bootUser?.uid ? bootUser : null, null);
-  const profile = await storage.getProfile();
-  dailyGoal = profile.dailyGoal || 2000;
-  userMedicines = normalizePlans((profile.medicines || [...DEFAULT_MEDICINES]).map(s => ({ targetCount: 1, schedule: "everyday", ...s })), "medicine");
-  userSupplements = normalizePlans((profile.supplements || [...DEFAULT_SUPPLEMENTS]).map(s => ({ targetCount: 1, schedule: "everyday", ...s })), "supplement");
+  restoreCachedAccount();
+  // The markup already selects overview. Reopening it forces a layout pass.
+  void loadDay();
+  updatePageLanguage();
+}
+
+function applyProfile(profile) {
+  dailyGoal = Number(profile.dailyGoal) || 2000;
+  const plans = (items, defaults, type) => normalizePlans(
+    (Array.isArray(items) ? items : defaults).map(item => ({ targetCount: 1, schedule: "everyday", ...item })), type);
+  userMedicines = plans(profile.medicines, DEFAULT_MEDICINES, "medicine");
+  userSupplements = plans(profile.supplements, DEFAULT_SUPPLEMENTS, "supplement");
   avatarType = profile.avatarType || "default";
   avatarColor = profile.avatarColor || "#168d84";
   avatarUrl = profile.avatarUrl || "";
-  userCups = await storage.getCups();
-  reminderSettings = await storage.getReminder();
-  appSettings = await storage.getSettings();
+}
+
+function restoreCachedAccount() {
+  const account = storage.getCachedAccount();
+  applyProfile(account.profile);
+  userCups = account.cups;
+  reminderSettings = account.reminder;
+  appSettings = account.settings;
   setLang(appSettings.language || "zh");
   if (E.languageSelect) E.languageSelect.value = appSettings.language || "zh";
   renderAvatar();
-  renderCups();
-  void loadDay();
-  if (navigationRevision === navigationAtStart) switchMain("overview");
-  updatePageLanguage();
+  if (!E.waterPanel.hidden) renderCups();
 }
 
 async function applyUser(user) {
@@ -817,73 +828,22 @@ async function applyUser(user) {
     historyDayData = [];
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   }
-  records = []; medicineRecords = []; supplementRecords = []; toiletRecords = []; mealRecords = [];
-  userMedicines = []; userSupplements = [];
-  isWorkoutDay = false; workoutDetail = {}; workoutDaysCache = {};
+  workoutDaysCache = {};
   assistantPage.resetUser();
-  if (!user) {
-    // 未登录 → 本地模式，应用仍然可用
-    storage.setUser(null, null);
-    localStorage.removeItem(LAST_USER_KEY);
-    const generation = storage.sync.generation;
-    records = []; medicineRecords = []; supplementRecords = []; toiletRecords = []; mealRecords = [];
-    userMedicines = []; userSupplements = [];
-    isWorkoutDay = false; workoutDetail = {}; workoutDaysCache = {};
-    // 从 localStorage 加载 profile
-    const profile = await storage.getProfile();
-    if (generation !== storage.sync.generation) return;
-    dailyGoal = profile.dailyGoal || 2000;
-    userMedicines = normalizePlans(profile.medicines || [...DEFAULT_MEDICINES], "medicine");
-    userSupplements = normalizePlans(profile.supplements || [...DEFAULT_SUPPLEMENTS], "supplement");
-    avatarType = profile.avatarType || "default";
-    avatarColor = profile.avatarColor || "#168d84";
-    avatarUrl = profile.avatarUrl || "";
-    userCups = await storage.getCups();
-    reminderSettings = await storage.getReminder();
-    appSettings = await storage.getSettings();
-    if (generation !== storage.sync.generation) return;
-    setLang(appSettings.language || "zh");
-    if (E.languageSelect) E.languageSelect.value = appSettings.language || "zh";
-    renderAvatar();
-    renderCups();
-    void loadDay();
-    if (!E.timelinePanel.hidden) void loadHistoryPage();
-    updatePageLanguage();
-    startReminderCheck();
-    return;
-  }
-  // 已登录 → 云端模式
-  storage.setUser(user, db);
-  const generation = storage.sync.generation;
-  E.profileEmail.textContent = user.email || "已登录";
-  // 记住登录身份，下次启动时首屏直接显示云端账户
+  storage.setUser(user, user ? db : null);
+  E.profileEmail.textContent = user ? user.email || "已登录" : "本地模式（未登录）";
   try {
-    localStorage.setItem(LAST_USER_KEY, JSON.stringify({ uid: user.uid, email: user.email || "", displayName: user.displayName || "" }));
-  } catch { /* 存储不可用时仅影响首屏展示 */ }
+    if (user) localStorage.setItem(LAST_USER_KEY, JSON.stringify({ uid: user.uid, email: user.email || "", displayName: user.displayName || "" }));
+    else localStorage.removeItem(LAST_USER_KEY);
+  } catch { /* The cached identity is only a startup hint. */ }
 
-  // 同步状态只在“我的”页面展示，不弹出同步通知。
-  if (storage.hasLocalData()) {
-    try {
-      void storage.mergeLocalToCloud().catch(() => {});
-    } catch (e) { /* 存储层保留本地数据并更新同步状态。 */ }
+  // Restore goals and plans alongside records. A slow cloud profile must not
+  // temporarily turn a cached plan into an empty one.
+  restoreCachedAccount();
+  if (user) {
+    if (storage.hasLocalData()) void storage.mergeLocalToCloud().catch(() => {});
+    void loadProfile();
   }
-
-  // 先用本地缓存渲染头像，避免等待云端 profile 期间闪现默认头像；
-  // 云端数据返回后 loadProfile 会再次渲染覆盖。
-  const cachedProfile = storage.getCachedProfile();
-  avatarType = cachedProfile.avatarType || "default";
-  avatarColor = cachedProfile.avatarColor || "#168d84";
-  avatarUrl = cachedProfile.avatarUrl || "";
-  renderAvatar();
-
-  userCups = await storage.getCups();
-  reminderSettings = await storage.getReminder();
-  appSettings = await storage.getSettings();
-  if (generation !== storage.sync.generation) return;
-  setLang(appSettings.language || "zh");
-  if (E.languageSelect) E.languageSelect.value = appSettings.language || "zh";
-  // Uploads and server reads refresh in the background; keep the cached day usable.
-  void loadProfile();
   void loadDay();
   if (!E.timelinePanel.hidden) void loadHistoryPage();
   updatePageLanguage();
@@ -930,27 +890,44 @@ async function loadProfile() {
   try {
     const profile = await storage.getProfile();
     if (generation !== storage.sync.generation) return;
-    dailyGoal = Number(profile.dailyGoal) || 2000;
-    userMedicines = normalizePlans((Array.isArray(profile.medicines) ? profile.medicines : [...DEFAULT_MEDICINES]).map(s => ({ targetCount: 1, schedule: "everyday", ...s })), "medicine");
-    userSupplements = normalizePlans((Array.isArray(profile.supplements) ? profile.supplements : [...DEFAULT_SUPPLEMENTS]).map(s => ({ targetCount: 1, schedule: "everyday", ...s })), "supplement");
-    // Preserve the chosen schedule, including training on weekends.
-    avatarType = profile.avatarType || "default";
-    avatarColor = profile.avatarColor || AVATAR_COLORS[0];
-    avatarUrl = profile.avatarUrl || "";
+    applyProfile(profile);
     userCups = await storage.getCups();
     if (generation !== storage.sync.generation) return;
     renderAvatar();
-    renderCups();
-    render();
-    renderItemList("medicine"); renderItemList("supplement");
+    if (!E.waterPanel.hidden) renderCups();
+    renderVisibleDay({ medicine: true, supplement: true });
   } catch (e) { showToast(toFriendlyError(e), false); }
 }
 
+// Snapshots update the model immediately. Each detail page renders from that
+// model when opened, so an unrelated sync must not rebuild its list or controls.
+let dashboardFrame = null;
+function renderVisibleDay(changes, immediate = false) {
+  if (!E.dashboardPanel.hidden) {
+    if (immediate) {
+      if (dashboardFrame !== null) cancelAnimationFrame(dashboardFrame);
+      dashboardFrame = null;
+      renderDashboard();
+    } else if (dashboardFrame === null) {
+      dashboardFrame = requestAnimationFrame(() => {
+        dashboardFrame = null;
+        if (!E.dashboardPanel.hidden) renderDashboard();
+      });
+    }
+  } else if (!E.waterPanel.hidden) render();
+  else if (!E.toiletPanel.hidden && changes.toilet) renderToiletHistory();
+  else if (!E.mealPanel.hidden && changes.meal) renderMeals();
+  else if (!E.workoutPanel.hidden && changes.workout) renderWorkout();
+  else if (!E.medicinePanel.hidden && (changes.medicine || changes.workout)) renderItemList("medicine");
+  else if (!E.supplementPanel.hidden && (changes.supplement || changes.workout)) renderItemList("supplement");
+}
+
 function loadDay() {
-  renderRecordDate();
+  if (!E.recordDateBar.hidden) renderRecordDate();
   const version = ++requestVersion;
   const dateKey = selectedDate;
   mealDayLoading = false;
+  let first = true;
   return loadDaySnapshot(storage, dateKey, partial => {
     if (partial.water) records = partial.water;
     if (partial.medicine) medicineRecords = partial.medicine;
@@ -962,17 +939,14 @@ function loadDay() {
       isWorkoutDay = partial.workout.isWorkout === true;
       workoutDaysCache[dateKey] = isWorkoutDay;
     }
-    updateWorkoutToggleUI();
-    render();
-    renderMeals();
-    renderWorkout();
-    renderItemList("medicine"); renderItemList("supplement");
+    renderVisibleDay(partial, first);
+    first = false;
   }, () => version === requestVersion && dateKey === selectedDate);
 }
 
 // ========== 头像 & 个人主页 ==========
 function renderAvatar() {
-  renderAccountPage();
+  if (!E.accountPanel.hidden) renderAccountPage();
 }
 
 function openProfile() {
@@ -1496,7 +1470,7 @@ async function deleteMealRecord(id) {
 }
 
 function renderMeals() {
-  if (!E.mealDayList) return;
+  if (!E.mealDayList || E.mealPanel.hidden) return;
   const rows = mealRecords.filter(record => !record.logDate || record.logDate === selectedDate)
     .sort((a, b) => mealRecordDate(b) - mealRecordDate(a));
   const totals = dailyMealNutrition(rows);
@@ -1814,7 +1788,7 @@ function render() {
   E.waterFill.setAttribute("y", 190 - capped * 1.9);
   E.waterWave.setAttribute("transform", `translate(0 ${190 - capped * 1.9})`);
   E.progressMessage.textContent = getProgressMessage(total, dailyGoal);
-  renderHistory(); renderToiletHistory(); updateDailyOverview();
+  renderHistory(); updateDailyOverview();
 }
 
 function updateDailyOverview() {
@@ -1920,7 +1894,7 @@ function refreshItemPlan(type) {
 }
 
 function renderSyncStatus() {
-  if (!E.accountSyncState) return;
+  if (!E.accountSyncState || E.accountPanel.hidden) return;
   const { state, lastSyncedAt, failures, hasPendingWrites } = storage.syncStatus;
   const failedLabels = [...new Set(failures.map(failure => failure.label))].join("、");
   const hasWriteFailure = hasPendingWrites || failures.some(failure => failure.kind === "write");
@@ -2018,6 +1992,7 @@ function renderToiletHistory() {
 
 // ========== 药物/补剂渲染 ==========
 function renderItemList(type) {
+  if (type === "medicine") updateWorkoutToggleUI();
   const isMed = type === "medicine", label = isMed ? "药物" : "补剂";
   const panel = E[`${type}Panel`];
   const fullList = getFullList(type);
@@ -2478,6 +2453,7 @@ function openStats() {
   setTimeout(() => renderStatsChart("week"), 150);
 }
 
+const loadChart = () => import("chart.js/auto");
 async function renderStatsChart(period) {
   const days = period === "week" ? 7 : 30;
   const dates = [];
@@ -2485,7 +2461,13 @@ async function renderStatsChart(period) {
     const d = new Date(); d.setDate(d.getDate() - i);
     dates.push(toDateKey(d));
   }
-  const dayData = await storage.getHistory(dates);
+  let Chart, dayData;
+  try {
+    [{ default: Chart }, dayData] = await Promise.all([loadChart(), storage.getHistory(dates)]);
+  } catch {
+    showToast("统计加载失败，请稍后重试", false);
+    return;
+  }
 
   const labels = dates.map(dk => {
     const d = fromDateKey(dk);

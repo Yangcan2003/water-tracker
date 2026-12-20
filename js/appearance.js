@@ -26,14 +26,21 @@ function updateSelection() {
   });
 }
 
-export async function initializeAppearance(storage) {
+export function revealFirstScreen() {
+  document.documentElement.classList.remove("booting");
+  if (Capacitor.getPlatform() !== "ios") return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    void Appearance.firstPaint().catch(() => {});
+  }));
+}
+
+export async function initializeAppearance(storage, settings) {
   const grid = document.getElementById("themeChoices");
   const status = document.getElementById("themeStatus");
   const help = document.getElementById("themeHelp");
   const native = Capacitor.getPlatform() === "ios";
-  const settings = await storage.getSettings();
   applyTheme(getTheme(settings.theme));
-  grid.innerHTML = THEMES.map(theme => `<button type="button" class="theme-choice" data-theme-choice="${theme.id}" aria-pressed="false"><img src="icons/themes/${theme.id}/icon-192.png" width="58" height="58" alt=""/><span>${theme.name}</span><b aria-hidden="true">✓</b></button>`).join("");
+  grid.innerHTML = THEMES.map(theme => `<button type="button" class="theme-choice" data-theme-choice="${theme.id}" aria-pressed="false"><img loading="lazy" src="icons/themes/${theme.id}/icon-192.png" width="58" height="58" alt=""/><span>${theme.name}</span><b aria-hidden="true">✓</b></button>`).join("");
   help.textContent = native ? "切换后，App 主题与桌面图标会一起更新。" : "App 主题会立即更新。网页已添加到桌面的图标由系统管理。";
   if (native) {
     try {

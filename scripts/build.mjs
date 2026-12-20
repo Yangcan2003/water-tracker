@@ -17,8 +17,18 @@ await rm(webDir, { recursive: true, force: true });
 await mkdir(webDir, { recursive: true });
 
 await build({
-  entryPoints: [new URL("../app.js", import.meta.url).pathname],
-  outfile: new URL("app.js", webDir).pathname,
+  entryPoints: { app: new URL("../app.js", import.meta.url).pathname, chart: "chart.js/auto" },
+  outdir: webDir.pathname,
+  // Split only the statistics library. Keep Capacitor and its shared modules
+  // in the main bundle so the first frame needs a single script request.
+  plugins: [{
+    name: "lazy-chart",
+    setup(builder) {
+      builder.onResolve({ filter: /^chart\.js\/auto$/ }, args => {
+        if (args.kind === "dynamic-import") return { path: "./chart.js", external: true };
+      });
+    },
+  }],
   bundle: true,
   format: "esm",
   target: ["safari15"],
