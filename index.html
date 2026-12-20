@@ -6,6 +6,15 @@
     <meta name="theme-color" content="#f7f7f9" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.cloudflare.com https://cdn.jsdelivr.net; font-src 'self' data:; manifest-src 'self'; worker-src 'self';" />
     <title>每日健康追踪</title>
+    <link rel="modulepreload" href="app.js" />
+    <style>
+      html.booting body { visibility: hidden; }
+      body[data-first-screen] #dashboardPanel { animation: none; }
+      @media (prefers-reduced-motion: no-preference) {
+        html:not(.booting):not(.native-ios) body[data-first-screen] { animation: reveal-home 160ms ease-out; }
+        @keyframes reveal-home { from { opacity: 0; } to { opacity: 1; } }
+      }
+    </style>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="revamp.css?v=4" />
     <link rel="stylesheet" href="meta.css?v=22" />
@@ -18,6 +27,8 @@
     <link rel="stylesheet" href="workout.css?v=1" />
     <link rel="stylesheet" href="toilet.css?v=1" />
     <script>
+      document.documentElement.classList.add("booting");
+      setTimeout(() => document.documentElement.classList.remove("booting"), 3000);
       try { document.documentElement.dataset.theme = localStorage.getItem("health_tracker_appearance") || "coral"; } catch (_) {}
     </script>
     <link rel="manifest" href="manifest.json?v=6" />
@@ -29,7 +40,7 @@
       }
     </script>
   </head>
-  <body>
+  <body data-first-screen data-section="overview">
     <section class="auth-shell" id="authShell" hidden>
       <div class="auth-brand">
         <img class="brand-drop" src="icons/icon-192.svg?v=4" width="70" height="70" alt="" aria-hidden="true" />
